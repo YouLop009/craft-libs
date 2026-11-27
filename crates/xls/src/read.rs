@@ -678,7 +678,10 @@ fn worksheet<'g>(
     let mut recs = Records::new(stream, bs.pos);
     let first = recs.next_record()?.ok_or_else(|| invalid("missing sheet substream"))?;
     let (vers, dt) = bof(&first)?;
-    if vers != if g.biff5 { 0x0500 } else { BIFF8 } || dt != 0x0010 {
+    // Excel 97 and later can write BIFF8 version fields in BIFF5 sheet BOFs.
+    // The workbook globals determine the record layout (OpenOffice Excel format, §5.8).
+    let version_matches = if g.biff5 { matches!(vers, 0x0500 | BIFF8) } else { vers == BIFF8 };
+    if !version_matches || dt != 0x0010 {
         return Ok(None);
     }
     let mut st = SheetState {
