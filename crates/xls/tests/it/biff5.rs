@@ -12,8 +12,12 @@ fn formula(row: u16, value: [u8; 8], tokens: &[u8]) -> Vec<u8> {
     rec(6, &cat(&[&cell(row, 1, 0), &value, &[0; 6], &(tokens.len() as u16).to_le_bytes(), tokens]))
 }
 fn sample(cp: u16, more: &[u8]) -> Vec<u8> {
+    sample_with_sheet_version(cp, more, 0x0500)
+}
+
+fn sample_with_sheet_version(cp: u16, more: &[u8], sheet_version: u16) -> Vec<u8> {
     let sheet = cat(&[
-        &bof(0x10),
+        &rec(0x0809, &u16s(&[sheet_version, 0x10, 0, 0])),
         &label(0, 0, b"Anticipo pi\xf1on"),
         &rec(0x0203, &cat(&[&cell(1, 0, 0), &1234.5f64.to_le_bytes()])),
         &formula(1, num(2469.0), &[0x44, 0x01, 0xC0, 0, 0x1E, 2, 0, 5]),
@@ -89,4 +93,17 @@ fn biff5_damaged_records_and_encryption_are_not_misread() {
     assert!(matches!(read(&bad), Err(Error::Invalid(_))));
     let encrypted = compound("Book", &cat(&[&bof(5), &rec(0x002F, &[0; 4]), &eof()]));
     assert!(matches!(read(&encrypted), Err(Error::UnsupportedEncryption(_))));
+}
+
+#[test]
+fn biff5_accepts_biff8_sheet_bof_marker() {
+    let bytes = compound("Book", &sample_with_sheet_version(1252, &[], 0x0600));
+    let imported = read(&bytes).unwrap();
+    assert_eq!(imported.workbook.sheets.len(), 1);
+    assert_eq!(imported.workbook.sheets[0].name, "Años");
+    assert_eq!(v(&imported.workbook, 0, "A1"), Value::Text("Anticipo piñon".into()));
+    assert_eq!(v(&imported.workbook, 0, "A2"), Value::Number(1234.5));
+    assert_eq!(imported.workbook.sheets[0].cells[&CellRef::new(1, 1)].formula.as_ref().unwrap().text, "A2*2");
+    let invalid_version = compound("Book", &sample_with_sheet_version(1252, &[], 0x0200));
+    assert!(matches!(read(&invalid_version), Err(Error::Invalid(_))));
 }
